@@ -304,21 +304,56 @@ def routes_json_sections(rj) -> list:
     if not rj or not rj.get("routes"):
         return []
     rs = rj["routes"]
+    col_f, col_dest, col_t, col_st = False, False, False, False
     rows = []
     for r in rs:
         cs = [c for c in (r.get("cs") or []) if isinstance(c, dict)]
         f0 = cs[0].get("f") if cs else r.get("from")
         t0 = cs[0].get("t") if cs else r.get("to")
         nst = sum(len(c.get("stops") or []) for c in cs)
-        rows.append([r.get("no"), r.get("type"), r.get("first") if r.get("first") else f0,
-                     r.get("last") if r.get("last") else t0, nst])
-    note = "노선 " + fmt(len(rs)) + "개와 정류장 " + fmt(sum(x[4] for x in rows)) + "곳입니다."
+        if f0 or t0:
+            col_f = True
+        if r.get("dest"):
+            col_dest = True
+        if r.get("first") or r.get("last"):
+            col_t = True
+        if nst:
+            col_st = True
+        rows.append({"no": r.get("no"), "type": r.get("type"), "f": f0, "t": t0,
+                     "dest": r.get("dest"), "first": r.get("first"), "last": r.get("last"), "nst": nst})
+    if col_f:
+        head = ["노선", "종류", "기점", "종점"]
+    elif col_dest:
+        head = ["노선", "종류", "주요 경유·도착"]
+    else:
+        head = ["노선", "종류"]
+    if col_t:
+        head += ["첫차", "막차"]
+    if col_st:
+        head += ["정류장"]
+    body_rows = []
+    for x in rows:
+        if col_f:
+            row = [x["no"], x["type"], x["f"] or "-", x["t"] or "-"]
+        elif col_dest:
+            row = [x["no"], x["type"], x["dest"] or "-"]
+        else:
+            row = [x["no"], x["type"]]
+        if col_t:
+            row += [x["first"] or "-", x["last"] or "-"]
+        if col_st:
+            row += [x["nst"]]
+        body_rows.append(row)
+    note = "노선 " + fmt(len(rs)) + "개"
+    total_stops = sum(x["nst"] for x in rows)
+    if total_stops:
+        note += "와 정류장 " + fmt(total_stops) + "곳"
+    note += "입니다."
     if rj.get("updated"):
         note += f" 자료 기준 {rj['updated']}."
     if rj.get("source"):
         note += f" 출처: {rj['source']}."
-    head = ["노선", "종류", "기점", "종점", "정류장"]
-    html = _table(head, rows)
+    html = _table(head, body_rows)
     # 노선별 정류장 순서
     det = ['<h3>노선별 정류장 순서</h3>']
     for r in rs:
