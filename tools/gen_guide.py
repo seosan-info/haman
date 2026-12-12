@@ -425,6 +425,7 @@ class Site:
         self.tabs = self._tab_counts()
         self.dong_of = {}
         self.dongs = OrderedDict()
+        self.dongs_all = OrderedDict()   # 기준 미달(수록 3곳 미만·인구/병의원 기준) 동네도 인덱스에 적는다
         self._build_dongs()
 
     # ── 동·읍·면별 색인
@@ -479,6 +480,7 @@ class Site:
             (n, d) for n, d in raw.items()
             if len(d["places"]) + len(d["parks"]) + len(d["trips"]) >= DONG_MIN_ITEMS
         )
+        self.dongs_all = OrderedDict(raw)   # 기준 미달 동네까지 전수 표기용(여항면 등)
         # 할인 매장 배정 — 지점 이름·주소에 동·읍·면 이름이 분면하게 나오는 경우만
         stems = {}
         for nm in dongs:
@@ -1365,8 +1367,8 @@ def dong_buckets(d) -> dict:
 
 def build_dong_index(site: Site):
     path = "guide/dong/"
-    n = len(site.dongs)
-    tot = sum(len(d["places"]) + len(d["parks"]) + len(d["trips"]) for d in site.dongs.values())
+    n = len(site.dongs_all or site.dongs)
+    tot = sum(len(d["places"]) + len(d["parks"]) + len(d["trips"]) for d in (site.dongs_all or site.dongs).values())
     title = f"{site.label} 동·읍·면별 생활정보 {fmt(n)}곳 — 병원·약국·마트·놀이터·버스 | {site.label} 생활정보"
     desc = (f"{site.label} {n}개 동·읍·면의 병원·약국·마트·편의점·놀이터·키즈카페·아이 나들이와 주변 버스 정류장을 "
             f"동네별로 나눠 정리했습니다. 사는 동네 이름을 누르면 이름·주소·전화·영업시간을 한 번에 볼 수 있습니다.")
@@ -1376,7 +1378,8 @@ def build_dong_index(site: Site):
     body = ['<h2>동·읍·면 목록</h2>',
             '<p class="note">수록이 많은 동네부터 적었습니다. 동네 이름을 누르면 그 동네 전체 목록으로 갑니다.</p>']
     rows = []
-    for nm, d in site.dongs.items():
+    for nm, d in sorted(site.dongs_all.items(),
+                       key=lambda kv: (-(len(kv[1]["places"]) + len(kv[1]["parks"]) + len(kv[1]["trips"])), kv[0])):
         b = dong_buckets(d)
         bits = []
         if b["clinic"] or b["pharm"]:
@@ -1391,8 +1394,13 @@ def build_dong_index(site: Site):
             bits.append(f"나들이 {fmt(len(d['trips']))}")
         if d["stores"]:
             bits.append(f"할인매장 {fmt(len(d['stores']))}")
-        rows.append(f'<a class="card" href="{esc(d["slug"] + "/")}"><b>{esc(nm)}</b>'
-                    f'<span>{esc(" · ".join(bits))}</span></a>')
+        if d.get("slug"):
+            rows.append(f'<a class="card" href="{esc(d["slug"] + "/")}"><b>{esc(nm)}</b>'
+                        f'<span>{esc(" · ".join(bits))}</span></a>')
+        else:
+            # 수록 3곳 미만이라 별도 페이지가 없는 동네 — 이름과 수록 수만 적어 전수 표기한다
+            rows.append(f'<div class="card"><b>{esc(nm)}</b>'
+                        f'<span>{esc(" · ".join(bits))} · 수록 3곳 미만이라 동네 페이지는 없습니다</span></div>')
     body.append("\n".join(rows))
     ld = [
         breadcrumb_ld(site, [(f"{site.label} 생활정보", site.base), ("생활정보 가이드", site.base + "guide/"),
@@ -1831,8 +1839,12 @@ def update_sitemap(repo: Path, base: str, paths, lastmod: str, dry=False):
     for u, lm in others:
         lines.append("  <url>\n")
         lines.append(f"    <loc>{u}</loc>\n")
-        if lm:
+        if u.rstrip("/") == base.rstrip("/") and lastmod:      # 메인 URL 은 이번 기준일로
+            lines.append(f"    <lastmod>{lastmod}</lastmod>\n")
+        elif lm:
             lines.append(f"    <lastmod>{lm.group(1)}</lastmod>\n")
+        elif lastmod:
+            lines.append(f"    <lastmod>{lastmod}</lastmod>\n")
         lines.append("  </url>\n")
     for p in paths:
         lines.append("  <url>\n")
@@ -2077,7 +2089,7 @@ def main():
     foot_items = [(f"🏠 {site.label} 생활정보", site.base), ("가이드 전체", site.base + "guide/")] + \
                  [(site.tab_title(k), site.base + f"guide/{k}/") for k in tabs]
     if site.dongs:
-        foot_items.append((f"🏘️ 동·읍·면별 {len(site.dongs)}곳", site.base + "guide/dong/"))
+        foot_items.append((f"🏘️ 동·읍·면별 {len(getattr(site, 'dongs_all', None) or site.dongs)}곳", site.base + "guide/dong/"))
     paths = []
     for path, title, desc, h1, lead, main, ld in built:
         depth = len([x for x in path.split("/") if x])
