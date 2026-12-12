@@ -2162,7 +2162,7 @@ function evMatch(e, m){
   if (m !== 'all' && evMonthsOf(e).indexOf(m) < 0) return false;
   return true;
 }
-const EV_SUBS = ['축제·행사', '공연'];
+const EV_SUBS = ['축제·행사', '공연', '전시'];
 function evSubMatch(e, t){ return t === 'all' || e.tlabel === t; }
 /* 소분류 칩 숫자 — 지금 고른 달(state.evm) 기준 */
 function evSubCount(t){ return EVENTS.filter(e => evSubMatch(e, t) && evMatch(e, state.evm)).length; }
@@ -5575,6 +5575,10 @@ main{padding-top:9px;padding-bottom:30px}
             }
             holder.appendChild(gb);
           }
+          /* 위치 안내문(#geomsg)은 검색줄 안으로 옮겨 살린다 — 조회 실패·시간 초과 안내가 함께 사라지지 않게 (2026-12-13) */
+          var gm = document.getElementById('geomsg');
+          var sr = document.getElementById('searchrow');
+          if (gm && sr) sr.appendChild(gm);
           if (gr.parentNode) gr.parentNode.removeChild(gr);
         }
       }catch(e){}
