@@ -2,6 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://seosan-info.github.io/haman/</loc>
+    <lastmod>2026-12-12</lastmod>
   </url>
   <url>
     <loc>https://seosan-info.github.io/haman/guide/</loc>
@@ -44,7 +45,39 @@
     <lastmod>2026-12-12</lastmod>
   </url>
   <url>
-    <loc>https://seosan-info.github.io/haman/guide/dong/hamangun/</loc>
+    <loc>https://seosan-info.github.io/haman/guide/dong/gaya-eup/</loc>
+    <lastmod>2026-12-12</lastmod>
+  </url>
+  <url>
+    <loc>https://seosan-info.github.io/haman/guide/dong/chilwon-eup/</loc>
+    <lastmod>2026-12-12</lastmod>
+  </url>
+  <url>
+    <loc>https://seosan-info.github.io/haman/guide/dong/gunbuk-myeon/</loc>
+    <lastmod>2026-12-12</lastmod>
+  </url>
+  <url>
+    <loc>https://seosan-info.github.io/haman/guide/dong/chilseo-myeon/</loc>
+    <lastmod>2026-12-12</lastmod>
+  </url>
+  <url>
+    <loc>https://seosan-info.github.io/haman/guide/dong/beopsu-myeon/</loc>
+    <lastmod>2026-12-12</lastmod>
+  </url>
+  <url>
+    <loc>https://seosan-info.github.io/haman/guide/dong/sanin-myeon/</loc>
+    <lastmod>2026-12-12</lastmod>
+  </url>
+  <url>
+    <loc>https://seosan-info.github.io/haman/guide/dong/daesan-myeon/</loc>
+    <lastmod>2026-12-12</lastmod>
+  </url>
+  <url>
+    <loc>https://seosan-info.github.io/haman/guide/dong/haman-myeon/</loc>
+    <lastmod>2026-12-12</lastmod>
+  </url>
+  <url>
+    <loc>https://seosan-info.github.io/haman/guide/dong/chilbuk-myeon/</loc>
     <lastmod>2026-12-12</lastmod>
   </url>
 </urlset>

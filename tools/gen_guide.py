@@ -68,18 +68,6 @@ def romaja(s: str) -> str:
 DONG_BAD_WORDS = ("상가", "빌딩", "아파트", "오피스텔", "시설", "타워", "프라자", "주상복합",
                   "몰", "호텔", "병원", "의원", "약국", "마트", "학교", "공원")
 DONG_MIN_ITEMS = 3          # 이 수 이상 수록된 동·읍·면만 페이지를 만든다
-# ── 2026-12-12 덕환 님 기준 ─────────────────────────────────────────────
-# 인구 3만 미만이거나 병의원·약국 합계가 5곳 미만인 읍·면은 별도 페이지를 만들지 않고
-# 상위 지역(군) 페이지 하나로 묶는다. 인구는 주민등록 기준(2025년 말) 어림값이다.
-DONG_MIN_POP = 30000        # 이 인구 미만이면 페이지를 따로 만들지 않는다
-DONG_MIN_MED = 5            # 병의원·약국 합계가 이 수 미만이면 페이지를 따로 만들지 않는다
-PARENT_DONG = '함안군'       # 묶을 때 쓰는 상위 지역 페이지 이름
-TOWN_STATS = {              # 읍·면: (인구, 병의원+약국 수)
-    '가야읍': (14700, 37), '칠원읍': (11000, 19), '함안면': (1900, 2),
-    '군북면': (4800, 13), '법수면': (2600, 3), '대산면': (4000, 9),
-    '칠서면': (4300, 5), '칠북면': (2000, 2), '산인면': (2300, 3),
-    '여항면': (1000, 1),
-}
 
 _RE_CITY = re.compile(r"^[가-힣]{2,8}(시|군|구)$")
 _RE_GA = re.compile(r"^([가-힣]{1,12}동)(\d+)가$")
@@ -209,67 +197,6 @@ def _extract_array(src: str, varname: str):
     return None
 
 
-def _js_flat_object(src: str, marker: str):
-    """`const NAME = { 키: '값', … };` 처럼 키·값에 따옴표가 없는 객체를 읽는다."""
-    m = re.search(re.escape(marker) + r"\s*=\s*\{", src)
-    if not m:
-        return None
-    start = src.index("{", m.end() - 1)
-    depth = 0
-    body = None
-    for j in range(start, len(src)):
-        if src[j] == "{":
-            depth += 1
-        elif src[j] == "}":
-            depth -= 1
-            if depth == 0:
-                body = src[start + 1:j]
-                break
-    if body is None:
-        return None
-    out = {}
-    for km in re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*'([^']*)'", body):
-        out[km.group(1)] = km.group(2)
-    return out or None
-
-
-def _js_string(src: str, marker: str):
-    m = re.search(re.escape(marker) + r'\s*=\s*"((?:[^"\\]|\\.)*)"', src)
-    return m.group(1) if m else None
-
-
-def attach_page_consts(src: str, data: dict) -> dict:
-    """index.html 의 DATA 밖 const(BUS·TERM_*·안내 문구)를 bus 자료에 합친다.
-
-    화성처럼 버스 자료를 DATA 대신 페이지 스크립트의 const 로 두는 사이트를 위한 처리.
-    """
-    bus = data.get("bus")
-    if bus is not None and not isinstance(bus, dict):
-        return data
-    bus = dict(bus or {})
-    if "const BUS" in src:
-        try:
-            b = _extract_object(src, "const BUS")
-        except Exception:
-            b = None
-        if isinstance(b, dict):
-            for k, v in b.items():
-                bus.setdefault(k, v)
-    extra = {
-        "TERM_INFO": _extract_object(src, "const TERM_INFO") if "const TERM_INFO" in src else None,
-        "TERM_ROUTES": _extract_array(src, "const TERM_ROUTES") if "const TERM_ROUTES" in src else None,
-        "TERM_BOOK": _js_flat_object(src, "const TERM_BOOK") if "const TERM_BOOK" in src else None,
-        "B_NOTE_CITY": _js_string(src, "const B_NOTE_CITY") if "const B_NOTE_CITY" in src else None,
-        "B_SRC_CITY": _js_string(src, "const B_SRC_CITY") if "const B_SRC_CITY" in src else None,
-    }
-    for k, v in extra.items():
-        if v:
-            bus.setdefault(k, v)
-    if bus:
-        data["bus"] = bus
-    return data
-
-
 def load_data(repo: Path) -> dict:
     src = (repo / "index.html").read_text(encoding="utf-8")
     data = _extract_object(src)
@@ -287,7 +214,7 @@ def load_data(repo: Path) -> dict:
             for p in arr:
                 if p.get("g") in ("clinic", "pharm") and (p.get("n"), p.get("addr")) not in have:
                     data.setdefault("places", []).append(p)
-    return attach_page_consts(src, data)
+    return data
 
 
 def site_info(repo: Path, data: dict) -> dict:
@@ -513,39 +440,10 @@ class Site:
                 city = cnt.most_common(1)[0][0]
             d["city"] = re.sub(r"(특별자치시|특별자치도|광역시|시|군|구)$", "", city) or ""
         # 수록이 너무 적은 곳은 페이지를 만들지 않는다
-        base = OrderedDict(
+        dongs = OrderedDict(
             (n, d) for n, d in raw.items()
             if len(d["places"]) + len(d["parks"]) + len(d["trips"]) >= DONG_MIN_ITEMS
         )
-        # 인구·의료기관 기준에 못 미치는 읍·면은 상위 지역 페이지로 묶는다 (2026-12-12)
-        dongs = OrderedDict()
-        merged = []
-        for n, d in base.items():
-            pop, med = TOWN_STATS.get(n, (0, 0))
-            if pop >= DONG_MIN_POP and med >= DONG_MIN_MED:
-                dongs[n] = d
-            else:
-                merged.append((n, d))
-        if merged:
-            p = dongs.get(PARENT_DONG)
-            if p is None:
-                p = {"places": [], "parks": [], "trips": [], "stores": [],
-                     "events": [], "city": "", "towns": []}
-                dongs[PARENT_DONG] = p
-            for n, d in merged:
-                p["towns"].append((n, len(d["places"]) + len(d["parks"]) + len(d["trips"])))
-                for key in ("places", "parks", "trips"):
-                    p[key].extend(d[key])
-                for it in d["places"] + d["parks"] + d["trips"]:
-                    self.dong_of[id(it)] = PARENT_DONG
-            p["city"] = next((d["city"] for _n, d in merged if d["city"]), "")
-            p["towns"].sort(key=lambda t: -t[1])
-            # 수록이 기준에 못 미치면 상위 페이지도 만들지 않는다
-            if len(p["places"]) + len(p["parks"]) + len(p["trips"]) < DONG_MIN_ITEMS:
-                dongs.pop(PARENT_DONG, None)
-        # 상위 지역 페이지는 수록이 가장 많은 순서 맨 앞에 둔다
-        if PARENT_DONG in dongs:
-            dongs.move_to_end(PARENT_DONG, last=False)
         # 할인 매장 배정 — 지점 이름·주소에 동·읍·면 이름이 분면하게 나오는 경우만
         stems = {}
         for nm in dongs:
@@ -653,16 +551,12 @@ border-radius:5px;padding:2px 6px}
 .links{margin:7px 0 0;font-size:12.5px;display:flex;gap:6px;flex-wrap:wrap}
 .links a{display:inline-block;padding:3px 9px;border-radius:999px;border:1px solid var(--green-s);
 background:var(--green-s);color:var(--green-d);text-decoration:none;font-weight:700}
-/* 자료 표는 좁은 화면에서 칸이 눌리지 않도록 최소 폭을 주고, 넘치면 scrollwrap 안에서 가로로 넘긴다 */
 .scrollwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:12px;background:var(--paper);margin:0 0 12px}
-.scrollwrap>table{min-width:560px}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{padding:7px 9px;border-bottom:1px solid var(--line2);text-align:left;vertical-align:top;white-space:nowrap}
 th{background:#fafbf8;font-size:12px;color:var(--ink2)}
 td.w{white-space:normal;min-width:120px}
 td.cell{white-space:normal;overflow-wrap:anywhere}
-td.cell.num,td.cell.nw{white-space:nowrap}
-td.cell.w{white-space:normal;overflow-wrap:anywhere;min-width:150px}
 .sum{list-style:none;padding:0;margin:0 0 16px;display:grid;gap:6px}
 .sum li{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13.5px}
 .sum b{color:var(--gold)}
@@ -1144,7 +1038,7 @@ def build_trip_page(site: Site, tabs: list):
     desc = (f"{site.label} 아이랑 갈 만한 곳 {fmt(len(items))}곳 — 기준점에서 차로 3시간 안. "
             f"1시간 이내 {fmt(len([k for k in items if k.get('band')=='1h']))}곳, 1~2시간 {fmt(len([k for k in items if k.get('band')=='2h']))}곳, 2~3시간 {fmt(len([k for k in items if k.get('band')=='3h']))}곳을 권역별로 정리했습니다.")
     h1 = f"{site.label}에서 차로 3시간 안 아이 나들이 {fmt(len(items))}곳"
-    lead = f"{site.label}{josa(site.label, '을', '를')} 기준으로 차로 1시간·2시간·3시간 안에 닿는 아이 나들이 장소 {fmt(len(items))}곳입니다. 요금과 운영시간, 실내·야외 여부를 함께 적었습니다."
+    lead = f"{site.label}을 기준으로 차로 1시간·2시간·3시간 안에 닿는 아이 나들이 장소 {fmt(len(items))}곳입니다. 요금과 운영시간, 실내·야외 여부를 함께 적었습니다."
     body = []
     for band, blabel in BAND_LABEL.items():
         arr = [k for k in items if k.get("band") == band]
@@ -1442,7 +1336,7 @@ def build_dong_index(site: Site):
     desc = (f"{site.label} {n}개 동·읍·면의 병원·약국·마트·편의점·놀이터·키즈카페·아이 나들이와 주변 버스 정류장을 "
             f"동네별로 나눠 정리했습니다. 사는 동네 이름을 누르면 이름·주소·전화·영업시간을 한 번에 볼 수 있습니다.")
     h1 = f"{site.label} 동·읍·면별 생활정보 ({fmt(n)}개 동네)"
-    lead = (f"{site.label}{josa(site.label, '을', '를')} 동·읍·면 단위로 나눠, 그 동네에 있는 병의원·약국·마트·편의점·운동시설·놀이터·키즈카페와 "
+    lead = (f"{site.label}을 동·읍·면 단위로 나눠, 그 동네에 있는 병의원·약국·마트·편의점·운동시설·놀이터·키즈카페와 "
             f"아이 나들이를 모았습니다. 수록 장소 {fmt(tot)}곳.")
     body = ['<h2>동·읍·면 목록</h2>',
             '<p class="note">수록이 많은 동네부터 적었습니다. 동네 이름을 누르면 그 동네 전체 목록으로 갑니다.</p>']
@@ -1522,11 +1416,7 @@ def build_dong_page(site: Site, nm: str):
     lead = (f"{disp}에 있는 " + ", ".join(bits) + "입니다. " if bits else f"{disp} 생활정보입니다. ")
     lead += f"자료 기준 {site.updated}." if site.updated else ""
 
-    body = []
-    if d.get("towns"):
-        body.append('<p class="note">이 지역은 인구 3만 미만이거나 병의원·약국이 5곳 미만인 읍·면을 하나로 묶은 페이지입니다. '
-                    + " · ".join(f"{esc(n)} {fmt(c)}곳" for n, c in d["towns"]) + ".</p>")
-    body.append('<ul class="sum">')
+    body = ['<ul class="sum">']
     row1 = []
     if cnt["clinic"] or cnt["pharm"]:
         row1.append(f'병의원·약국 <b>{fmt(cnt["clinic"] + cnt["pharm"])}곳</b>')
@@ -1673,75 +1563,19 @@ def build_dong_page(site: Site, nm: str):
 
 
 # ── 버스 페이지
-_RE_TIME = re.compile(r"\d{1,2}:\d{2}")
-
-
-def _cell_cls(v) -> str:
-    """표 칸 클래스. 시각·짧은 값은 줄바꿈하지 않고(nowrap), 긴 설명만 줄바꿈을 허용한다."""
-    plain = re.sub(r"<[^>]+>", "", "" if v is None else str(v)).strip()
-    if not plain:
-        return "cell"
-    if _RE_TIME.fullmatch(plain):
-        return "cell num"
-    if len(plain) <= 16:
-        return "cell nw"
-    return "cell w"
-
-
-def _table(headers, rows, cls="", raw_cols=()):
-    """표를 만든다. raw_cols 에 1부터 센 열 번호를 넣으면 그 열은 HTML 그대로 넣는다(링크용)."""
+def _table(headers, rows, cls=""):
     out = ['<div class="scrollwrap"><table>']
     out.append("<thead><tr>" + "".join(f"<th>{esc(h)}</th>" for h in headers) + "</tr></thead><tbody>")
     for r in rows:
         cells = []
-        for ci, v in enumerate(r, 1):
-            cls = _cell_cls(v)
-            if ci in raw_cols:
-                cells.append(f'<td class="{cls}">{v if v not in (None, "") else "-"}</td>')
-            else:
-                cells.append(f'<td class="{cls}">{esc(v)}</td>' if v not in (None, "") else f'<td class="{cls}">-</td>')
+        for v in r:
+            cells.append(f'<td class="cell">{esc(v)}</td>' if v not in (None, "") else '<td class="cell">-</td>')
         out.append("<tr>" + "".join(cells) + "</tr>")
     out.append("</tbody></table></div>")
     return "\n".join(out)
 
 
-def josa(word: str, with_batchim: str, without_batchim: str) -> str:
-    """받침 유무에 맞는 조사를 고른다(화성시+를, 성연면+을)."""
-    if not word:
-        return without_batchim
-    o = ord(str(word)[-1])
-    if 0xAC00 <= o <= 0xD7A3:
-        return with_batchim if (o - 0xAC00) % 28 else without_batchim
-    return without_batchim
-
-
-def _split_dest(dest):
-    """'경진여객차고지 → 장안4리(고잔)종점' 같은 방면 표기를 (기점, 종점)으로 나눈다."""
-    t = str(dest or "").strip()
-    for sep in ("→", "↔", "~"):
-        if sep in t:
-            a, b = t.split(sep, 1)
-            return a.strip(), b.strip()
-    return t, ""
-
-
-def _kakao_bus(no, area="") -> str:
-    """앱의 ‘실시간 위치’ 버튼과 같은 카카오맵 버스 화면 주소."""
-    q = ("" if (area and str(area) in str(no)) else (area + " " if area else "")) + str(no) + "번버스"
-    return "https://map.kakao.com/?map_type=TYPE_MAP&mode=bus&urlLevel=10&q=" + quote(q)
-
-
-def _city_dest_style(bus) -> bool:
-    """시내버스 자료가 군산형(from·via·to)이 아니라 화성형(dest 한 줄)인지."""
-    if not isinstance(bus, dict):
-        return False
-    gc = [x for x in (bus.get("city") or []) if isinstance(x, dict)]
-    if not gc:
-        return False
-    return any(c.get("dest") for c in gc) and not any(c.get("from") or c.get("via") or c.get("head") for c in gc)
-
-
-def _routes_sections(bus, site_name=""):
+def _routes_sections(bus):
     """사이트마다 다른 bus 자료 구조를 공통 섹션 목록으로 바꾼다."""
     secs = []  # (제목, 설명, html)
     if not isinstance(bus, dict):
@@ -1788,22 +1622,7 @@ def _routes_sections(bus, site_name=""):
         secs.append(("터미널 안내", "", f'<p class="desc">{esc(ti["name"])} — {esc(info)}</p>'
                      + (f'<p class="links"><a href="{esc(ti["kakao"])}" target="_blank" rel="nofollow noopener">카카오맵</a></p>' if ti.get("kakao") else "")))
     tr = [x for x in (bus.get("TERM_ROUTES") or []) if isinstance(x, dict)]
-    if tr and any(r.get("book") for r in tr):
-        # 예매처 링크가 따로 있는 구조(화성: SRT·코레일·코버스·버스타고)
-        books = bus.get("TERM_BOOK") if isinstance(bus.get("TERM_BOOK"), dict) else {}
-        book_label = {"korail": "코레일", "srt": "SRT", "kobus": "코버스", "bustago": "버스타고"}
-        rows = []
-        for r in tr:
-            times = r.get("times")
-            when = " · ".join(str(x) for x in times) if isinstance(times, list) and times else "출발 시각은 예매처 확인"
-            url = books.get(r.get("book")) or ""
-            link = (f'<a href="{esc(url)}" target="_blank" rel="nofollow noopener">{esc(book_label.get(r.get("book"), "예매"))} 예매</a>'
-                    if url else "")
-            rows.append([r.get("dest"), r.get("kind"), r.get("dur"), r.get("fare"), when, link, r.get("note")])
-        secs.append(("시외·고속·공항·기차 노선",
-                     "함안역(경전선)과 함안버스터미널에서 출발하는 노선입니다. 요금과 출발 시각은 운행일마다 달라 표에는 \"예매처 확인\"으로 적었습니다. 예매 링크에서 날짜와 시간을 골라 실제 요금·시각을 확인하세요.",
-                     _table(["행선지", "구분", "소요", "요금", "출발 시각", "예매", "비고"], rows, raw_cols=(6,))))
-    elif tr:
+    if tr:
         rows = []
         for r in tr:
             rows.append([r.get("dest"), r.get("kind"), r.get("fare"), r.get("dur"),
@@ -1870,30 +1689,9 @@ def _routes_sections(bus, site_name=""):
             html += f'<p class="links"><a href="{esc(ferry["link"])}" target="_blank" rel="nofollow noopener">여객선 안내</a></p>'
         secs.append(("여객선 터미널", "", html))
 
-    # D) 군산 (city / term / info) · 화성 (city: dest 한 줄 + 첫차·막차)
+    # D) 군산 (city / term / info)
     gc = [x for x in (bus.get("city") or []) if isinstance(x, dict)]
-    if gc and _city_dest_style(bus):
-        area = re.sub(r"(특별자치시|광역시|시|군)$", "", site_name or "")
-        has_note = any(str(c.get("note") or "").strip() for c in gc)
-        rows = []
-        for c in gc:
-            a, z = _split_dest(c.get("dest"))
-            no = c.get("no")
-            tp = c.get("tp") or ("똑버스" if "똑버스" in str(no) else "")
-            when = (c.get("first") or c.get("last"))
-            link = (f'<a href="{esc(_kakao_bus(no, area))}" target="_blank" rel="nofollow noopener">위치</a>'
-                    if no else "")
-            row = [no, tp, a, z, c.get("first") if when else "", c.get("last") if when else "", link]
-            if has_note:
-                row.append(c.get("note"))
-            rows.append(row)
-        note_bits = [str(bus.get("B_NOTE_CITY") or "").strip()]
-        if bus.get("B_SRC_CITY"):
-            note_bits.append(f"출처: {bus['B_SRC_CITY']}.")
-        note = " ".join(x for x in note_bits if x)
-        head = ["노선", "구분", "기점", "종점", "첫차", "막차", "실시간 위치"] + (["비고"] if has_note else [])
-        secs.append(("시내버스 노선 목록", note, _table(head, rows, raw_cols=(7,))))
-    elif gc:
+    if gc:
         secs.append(("시내버스 노선", "", _table(
             ["노선", "기점", "경유", "종점", "배차"],
             [[c.get("no"), c.get("from"), c.get("via"), c.get("to"), c.get("head")] for c in gc])))
@@ -1945,26 +1743,12 @@ def _routes_sections(bus, site_name=""):
 
 def build_bus_page(site: Site, tabs: list):
     path = "guide/bus/"
-    secs = _routes_sections(site.bus, site.label) + routes_json_sections(site.routes_json)
-    if _city_dest_style(site.bus):
-        # 시내버스 노선을 먼저, 시외·터미널 안내를 뒤에 둔다
-        secs.sort(key=lambda s: 0 if "시내버스" in s[0] else 1)
-    if _city_dest_style(site.bus) or (isinstance(site.bus, dict) and site.bus.get("TERM_ROUTES")):
-        live = [
-            '<p class="desc">버스가 지금 어디를 달리는지, 정류장에 몇 분 뒤 도착하는지는 '
-            '원본 사이트의 <b>버스노선표</b> 탭에서 바로 볼 수 있습니다. 도착 예정 시각은 '
-            '국토교통부 TAGO 도착정보로, 운행 위치는 카카오맵 버스 화면으로 확인합니다. '
-            '위 시내버스 표의 <b>위치</b>를 누르면 그 노선의 카카오맵 버스 화면이 열립니다.</p>',
-            f'<p class="links"><a href="{esc(site.base)}#bus">사이트에서 실시간 도착 보기</a>'
-            f'<a href="https://map.kakao.com/?map_type=TYPE_MAP&amp;mode=bus" target="_blank" rel="nofollow noopener">카카오맵 버스</a></p>',
-        ]
-        secs.append(("실시간 도착·운행 위치", "", "\n".join(live)))
+    secs = _routes_sections(site.bus) + routes_json_sections(site.routes_json)
     title = f"{site.label} 버스 시간표 — 시내버스 실시간 도착·첫차 막차·시외버스 요금 | {site.label} 생활정보"
-    desc = (f"{site.label} 시내버스 시간표와 실시간 도착, 첫차·막차, 시외·고속버스 행선지와 예매처를 정리했습니다. "
+    desc = (f"{site.label} 시내버스 시간표와 실시간 도착, 첫차·막차, 시외·고속버스 행선지별 출발 시각과 요금을 정리했습니다. "
             f"버스 탈 때 바로 찾아볼 수 있게 표로 옮겼습니다.")
     h1 = f"{site.label} 버스노선표 — 시내버스·시외버스 시간표"
-    lead = (f"{site.label}에서 타는 시내버스 노선과 시외·고속버스 노선입니다. "
-            f"시내버스는 노선·기점·종점과 첫차·막차를, 시외·고속·기차는 행선지·소요 시간·예매처와 확인된 출발 시각을 표로 정리했습니다.")
+    lead = f"{site.label}에서 타는 시내버스 노선과 정류장, 시외·고속버스 시간표입니다. 노선·경유지·첫차·막차·요금을 표로 정리했습니다."
     body = []
     for t, note, html in secs:
         body.append(f"<h2>{esc(t)}</h2>")
